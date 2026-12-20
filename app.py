@@ -1,12 +1,13 @@
 """Tourism chatbot API: TF-IDF similarity matches a traveller's question to destinations."""
 import json
 import re
+from pathlib import Path
 from flask import Flask, jsonify, request, send_from_directory
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 app = Flask(__name__, static_folder="static")
-with open("destinations.json", encoding="utf-8") as f:
+with (Path(__file__).resolve().parent / "destinations.json").open(encoding="utf-8") as f:
     PLACES = json.load(f)
 
 docs = [f"{p['name']} {p['region']} {p['tags']} {p['info']}" for p in PLACES]
@@ -32,8 +33,14 @@ def reply(message: str) -> dict:
 
     lowered = message.lower()
     for p in PLACES:  # direct questions about a named place
-        key = p["name"].lower().split(" and ")[0].split()[0].replace("-daro", "")
-        if key in lowered:
+        # Match whole place names and common shortened aliases.
+        aliases = [p["name"].lower(), p["name"].lower().split()[0]]
+        if " and " in p["name"].lower():
+            aliases.extend(p["name"].lower().split(" and "))
+        if p["name"] == "Mohenjo-daro":
+            aliases.extend(["mohenjo daro", "moenjodaro"])
+        if any(re.search(r"\b" + re.escape(alias) + r"\b", lowered)
+               for alias in aliases):
             when = f" Best time: {p['best_time']}." if SEASON.search(message) else ""
             return {"text": f"{p['info']}{when}", "places": [p["name"]]}
 
@@ -48,8 +55,12 @@ def reply(message: str) -> dict:
 
 @app.post("/api/chat")
 def chat():
-    data = request.get_json(silent=True) or {}
-    return jsonify(reply(data.get("message", "")))
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("message"), str):
+        return jsonify({"error": "message must be a string."}), 400
+    if len(data["message"]) > 1000:
+        return jsonify({"error": "message must be at most 1000 characters."}), 400
+    return jsonify(reply(data["message"]))
 
 
 @app.get("/")
@@ -58,4 +69,4 @@ def index():
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=False)
